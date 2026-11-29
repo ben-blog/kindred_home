@@ -11,7 +11,7 @@ import { resolveExpression } from './mood.js';
 import { perceiveChat } from './perception.js';
 import { createWorldStore } from './store.js';
 
-export const CHAT_BODY_LIMIT = 96 * 1024;
+export const CHAT_BODY_LIMIT = 2_500_000;
 export const CHAT_RATE_LIMIT = 20;
 export const CHAT_RATE_WINDOW_MS = 60_000;
 export const CHAT_TIMEOUT_MS = 55_000;
@@ -193,10 +193,44 @@ function messageShape(message) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
   if (Object.keys(message).some((key) => key !== 'role' && key !== 'content')) return null;
   if (message.role !== 'user' && message.role !== 'assistant') return null;
-  if (typeof message.content !== 'string') return null;
+  if (typeof message.content === 'string') return message;
+  if (!Array.isArray(message.content) || message.content.length < 1 || message.content.length > 2)
+    return null;
+  let texts = 0;
+  let images = 0;
+  for (const part of message.content) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) return null;
+    if (part.type === 'text') {
+      if (
+        ++texts > 1 ||
+        Object.keys(part).some((k) => !['type', 'text'].includes(k)) ||
+        typeof part.text !== 'string' ||
+        part.text.length > CHAT_MAX_TEXT
+      )
+        return null;
+    } else if (part.type === 'image') {
+      const source = part.source;
+      if (
+        message.role !== 'user' ||
+        ++images > 1 ||
+        Object.keys(part).some((k) => !['type', 'source'].includes(k)) ||
+        !source ||
+        typeof source !== 'object' ||
+        Array.isArray(source) ||
+        Object.keys(source).some((k) => !['type', 'media_type', 'data'].includes(k)) ||
+        source.type !== 'base64' ||
+        !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(source.media_type) ||
+        typeof source.data !== 'string' ||
+        !source.data.length ||
+        source.data.length > 1_900_000 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(source.data)
+      )
+        return null;
+    } else return null;
+  }
+  if (!images && !message.content.some((part) => part.text?.trim())) return null;
   return message;
 }
-
 
 export function allowLeaderAdultMode({ slug, isLeader, requested }) {
   return slug === 'dred' && isLeader === true && requested === true;
@@ -208,7 +242,15 @@ function normalizeChat(body) {
     !keys.includes('messages') ||
     keys.some(
       (key) =>
-        !['messages', 'sessionId', 'plan', 'forceWebSearch', 'reply_to', 'continue', 'leaderAdultMode'].includes(key)
+        ![
+          'messages',
+          'sessionId',
+          'plan',
+          'forceWebSearch',
+          'reply_to',
+          'continue',
+          'leaderAdultMode',
+        ].includes(key)
     )
   ) {
     return null;
@@ -216,12 +258,24 @@ function normalizeChat(body) {
   if (Object.hasOwn(body, 'continue') && typeof body.continue !== 'boolean') return null;
   const continuing = body.continue === true;
   if (!Array.isArray(body.messages) || body.messages.length === 0) return null;
+  let imageCount = 0;
+  for (const message of body.messages) {
+    if (!messageShape(message)) return null;
+    if (Array.isArray(message.content))
+      imageCount += message.content.filter((part) => part.type === 'image').length;
+  }
+  if (imageCount > 4) return null;
   const window = body.messages.slice(-CHAT_MAX_MESSAGES);
   const messages = [];
   for (let index = 0; index < window.length; index += 1) {
     const message = messageShape(window[index]);
     if (!message) return null;
     const last = index === window.length - 1;
+    if (Array.isArray(message.content)) {
+      if (last && message.role !== (continuing ? 'assistant' : 'user')) return null;
+      messages.push({ role: message.role, content: message.content });
+      continue;
+    }
     const content = message.content.trim();
     if (last) {
       if (message.role !== (continuing ? 'assistant' : 'user') || !content) return null;
@@ -268,7 +322,6 @@ function normalizeChat(body) {
     leaderAdultMode = body.leaderAdultMode;
   }
   return { messages, sessionId, plan, forceWebSearch, continue: continuing, leaderAdultMode };
-
 }
 
 function numbersOf(value) {

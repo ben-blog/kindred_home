@@ -92,9 +92,10 @@ export function takeBatch(pending, maxLen = CHAT_MAX_TEXT) {
   while (pending.length) {
     const next = pending[0];
     // Each quote belongs to one outgoing turn; never merge it with another line.
-    if (batch.length && (batch[0].reply_to || next?.reply_to)) break;
+    if (batch.length && (batch[0].reply_to || next?.reply_to || batch[0].image || next?.image))
+      break;
     const text = typeof next?.text === 'string' ? next.text : '';
-    if (!text) {
+    if (!text && !next?.image) {
       pending.shift();
       continue;
     }

@@ -1,4 +1,5 @@
-import { clampHistory } from './chat-compose.js';
+import { expireChatImages, imageMessageText } from './chat-image.js';
+import { CHAT_MAX_MESSAGES, clampChatText } from './chat-compose.js';
 
 /** Visible labels stay short. Accessible names say which path the segment is. */
 export const MODE_LABELS = {
@@ -78,7 +79,27 @@ export function buildChatPayload({
   plan,
   forceWebSearch = false,
 } = {}) {
-  const payload = { messages: clampHistory(messages) };
+  const history = Array.isArray(messages) ? messages : [];
+  expireChatImages(history);
+  const payload = {};
+  // Preserve image-only turns, and keep the full bytes out of stored records.
+  const window = history
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+    .filter((m) => (typeof m.content === 'string' && m.content.trim()) || m.hasImage || m.image)
+    .slice(-CHAT_MAX_MESSAGES);
+  payload.messages = window.map((message) => ({
+    role: message.role,
+    content:
+      message.role === 'user' && message.image
+        ? [
+            { type: 'text', text: clampChatText(message.content || '') },
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/jpeg', data: message.image },
+            },
+          ]
+        : clampChatText(imageMessageText(message)),
+  }));
   if (continuation) payload.continue = true;
   if (leaderAdultFlag(slug, modeOn)) payload.leaderAdultMode = true;
   if (quote && typeof quote.id === 'string' && typeof quote.excerpt === 'string') {
@@ -87,5 +108,13 @@ export function buildChatPayload({
   if (sessionId) payload.sessionId = sessionId;
   if (plan) payload.plan = plan;
   if (!continuation && forceWebSearch) payload.forceWebSearch = true;
+  // Multiple large images can exceed the route's aggregate body budget.
+  // Keep the newest image; represent older attachments as text when necessary.
+  for (let index = 0; index < payload.messages.length - 1; index += 1) {
+    if (new TextEncoder().encode(JSON.stringify(payload)).length <= 2_500_000) break;
+    if (Array.isArray(payload.messages[index].content)) {
+      payload.messages[index].content = clampChatText(imageMessageText(window[index]));
+    }
+  }
   return payload;
 }

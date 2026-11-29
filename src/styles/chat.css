@@ -252,6 +252,18 @@
 .call.call .call-line.is-connected > .call-line-avatar {
   visibility: hidden;
 }
+@media (min-width: 900px) {
+  .call.call .call-line:not(.is-you) {
+    padding-left: 102px;
+  }
+  .call.call .call-line:not(.is-connected):has(> .call-line-avatar) {
+    min-height: 98px;
+  }
+  .call.call .call-line > .call-line-avatar {
+    width: 96px;
+    height: 96px;
+  }
+}
 .call.call .call-line p {
   margin: 0;
   padding: 8px 12px;

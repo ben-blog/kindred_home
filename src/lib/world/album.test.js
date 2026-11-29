@@ -538,6 +538,44 @@ test('publish appends the next gallery row and writes one felt memory', async ()
   assert.equal(saved.gallery_item_id, names.itemId);
 });
 
+test('publish uses global fetch for album memory when options.fetch is omitted', async () => {
+  const store = memoryStore({
+    submissions: [
+      [
+        submissionId,
+        {
+          id: submissionId,
+          character: 'kin',
+          status: 'generated',
+          draft_path: `drafts/${submissionId}.webp`,
+          generated: caption(),
+        },
+      ],
+    ],
+  });
+  const originalFetch = globalThis.fetch;
+  const memoryCalls = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/auth/v1/user')) return leaderFetch(leaderId)(url);
+    memoryCalls.push([String(url), init]);
+    return new Response('{}', { status: 201 });
+  };
+  try {
+    const response = await handleAlbum(
+      request(`/api/world/album/${submissionId}/publish`, { method: 'POST', cookie }),
+      { env, canon, store }
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, 'published');
+    assert.equal(memoryCalls.length, 1);
+    assert.equal(memoryCalls[0][0], `${env.KIN_AGENT_URL}/api/kin/album-moment`);
+    assert.equal(memoryCalls[0][1].method, 'POST');
+    assert.equal((await store.getSubmission(submissionId)).status, 'published');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a memory failure leaves the gallery row in place for a retry', async () => {
   const store = memoryStore({
     submissions: [

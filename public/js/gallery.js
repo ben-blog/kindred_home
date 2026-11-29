@@ -1,5 +1,5 @@
 /* Flatten restored gallery JSON (v2.1) into the shape the pages already render,
-   and keep likes on this browser. */
+   and save likes through the same-origin server. */
 
 var LIKE_BASE = Object.create(null);
 
@@ -180,16 +180,62 @@ function actionLinkHtml(action, className) {
   );
 }
 
-/* DB count is the baseline. This browser adds one only while kxd_liked is set. */
+/* Server count already includes saved likes. Unlike changes only the heart. */
 function localLikeCount(itemId) {
-  var base = Object.prototype.hasOwnProperty.call(LIKE_BASE, itemId) ? LIKE_BASE[itemId] : 0;
-  try {
-    var liked = JSON.parse(localStorage.getItem('kxd_liked') || '{}');
-    if (liked[itemId]) return base + 1;
-  } catch (e) {}
-  return base;
+  return Object.prototype.hasOwnProperty.call(LIKE_BASE, itemId) ? LIKE_BASE[itemId] : 0;
 }
 
-function localAdjustLike(itemId) {
-  return localLikeCount(itemId);
+function applyServerLikes(doc, counts) {
+  if (!counts || typeof counts !== 'object') return;
+  (doc.images || []).forEach(function (image) {
+    if (Number.isInteger(counts[image.id]) && counts[image.id] >= 0)
+      image.like_count = counts[image.id];
+  });
+}
+
+var albumBrowserToken;
+function albumLikeToken() {
+  if (albumBrowserToken) return albumBrowserToken;
+  try {
+    albumBrowserToken = localStorage.getItem('kxd_like_token');
+  } catch (error) {
+    /* session fallback */
+  }
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(albumBrowserToken || '')
+  )
+    albumBrowserToken = crypto.randomUUID();
+  try {
+    localStorage.setItem('kxd_like_token', albumBrowserToken);
+  } catch (error) {
+    /* session fallback */
+  }
+  return albumBrowserToken;
+}
+
+var ALBUM_LIKE_PENDING = Object.create(null);
+async function saveAlbumLike(gallery, itemId) {
+  var key = gallery + ':' + itemId;
+  if (ALBUM_LIKE_PENDING[key]) return ALBUM_LIKE_PENDING[key];
+  var pending = (async function () {
+    try {
+      var response = await fetch('/api/world/album-like', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ gallery: gallery, itemId: itemId, clientToken: albumLikeToken() }),
+      });
+      var result = await response.json();
+      if (Number.isInteger(result.count) && result.count >= 0) LIKE_BASE[itemId] = result.count;
+      return response.ok && Number.isInteger(result.count) && result.count >= 0;
+    } catch (error) {
+      return false;
+    }
+  })();
+  ALBUM_LIKE_PENDING[key] = pending;
+  try {
+    return await pending;
+  } finally {
+    delete ALBUM_LIKE_PENDING[key];
+  }
 }

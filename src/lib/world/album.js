@@ -438,6 +438,7 @@ export async function publishSubmission(row, deps) {
   }
   const memory = await deps.remember({
     character,
+    gallery: current.character,
     summary: caption.felt.summary,
     emotion: caption.felt.emotion,
     itemId: names.itemId,
@@ -453,6 +454,35 @@ export async function publishSubmission(row, deps) {
       galleryItemId: names.itemId,
       url: galleryUrl(names.filename),
     };
+  }
+  // Only published caption copy crosses characters. Never read private memory here.
+  for (const observer of deps.canon?.characters || []) {
+    if (observer.slug === character.slug || observer.status !== 'active' || !observer.agent?.album)
+      continue;
+    const perspective = caption.ko[`${observer.slug}_perspective`];
+    if (!perspective) continue;
+    try {
+      const result = await deps.remember({
+        character: observer,
+        gallery: current.character,
+        summary: perspective,
+        emotion: { label: 'calm', intensity: 0.5, reason: perspective },
+        itemId: names.itemId,
+        filename: names.filename,
+      });
+      if (!result?.ok)
+        console.error(
+          JSON.stringify({
+            scope: 'album-perspective',
+            character: observer.slug,
+            status: result?.status || 502,
+          })
+        );
+    } catch {
+      console.error(
+        JSON.stringify({ scope: 'album-perspective', character: observer.slug, status: 502 })
+      );
+    }
   }
   const published = await deps.store.updateSubmission(current.id, {
     status: 'published',
@@ -471,6 +501,7 @@ export async function publishSubmission(row, deps) {
 export async function rememberMoment({
   env,
   character,
+  gallery = character?.slug,
   summary,
   emotion,
   itemId,
@@ -494,7 +525,7 @@ export async function rememberMoment({
         authorization: `Bearer ${token}`,
         'x-admin-key': token,
       },
-      body: JSON.stringify({ gallery: character.slug, itemId, summary, emotion, url }),
+      body: JSON.stringify({ gallery, itemId, summary, emotion, url, image_url: url }),
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(20_000),

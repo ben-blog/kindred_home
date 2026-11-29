@@ -496,6 +496,7 @@ async function fetchItems() {
     if (extra.ok) {
       const more = await extra.json();
       doc.images = mergeGalleryImages(doc.images, more && more.images);
+      applyServerLikes(doc, more && more.likes);
     }
   } catch (e) {}
   return flattenGallery(doc);
@@ -671,10 +672,6 @@ async function fetchLikeCount(itemId) {
   return localLikeCount(itemId);
 }
 
-async function callLikeRpc(fn, itemId) {
-  localAdjustLike(itemId, fn === 'increment_like' ? 1 : -1);
-}
-
 function updateLikeUI(itemId, count) {
   const $btn   = document.getElementById('like-btn');
   const $heart = $btn.querySelector('.like-heart');
@@ -685,22 +682,22 @@ function updateLikeUI(itemId, count) {
   else        { $btn.classList.remove('liked'); $heart.textContent = '♡'; }
 }
 
+let likePending = false;
 document.getElementById('like-btn').addEventListener('click', async () => {
-  if (current < 0) return;
-  const item   = items[current];
+  if (current < 0 || likePending) return;
+  const item = items[current];
   const itemId = item.item_id || item.id;
-  const liked  = getLiked()[itemId];
-  const $count = document.getElementById('like-count');
-  const curCount = parseInt($count.textContent) || 0;
-  if (liked) {
+  if (getLiked()[itemId]) {
     setLiked(itemId, false);
-    updateLikeUI(itemId, curCount - 1);
-    await callLikeRpc('decrement_like', itemId);
-  } else {
-    setLiked(itemId, true);
-    updateLikeUI(itemId, curCount + 1);
-    await callLikeRpc('increment_like', itemId);
-    reportToKin('image_liked', { item_id: itemId, filename: items[current]?.filename });
+    updateLikeUI(itemId, localLikeCount(itemId));
+    return;
+  }
+  likePending = true;
+  const saved = await saveAlbumLike('kin', itemId);
+  likePending = false;
+  if (saved) setLiked(itemId, true);
+  if (current >= 0 && (items[current].item_id || items[current].id) === itemId) {
+    updateLikeUI(itemId, localLikeCount(itemId));
   }
 });
 

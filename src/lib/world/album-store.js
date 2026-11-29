@@ -133,6 +133,33 @@ export function createAlbumStore(config, fetchImpl = globalThis.fetch) {
       }
       return names;
     },
+    async galleryItem(itemId) {
+      const rows = await jsonRequest(
+        rest(
+          `gallery_items?select=item_id,character,is_active,filename,title_ko,title_en&item_id=eq.${encodeURIComponent(itemId)}&limit=1`
+        ),
+        { method: 'GET' }
+      );
+      return Array.isArray(rows) ? rows[0] || null : null;
+    },
+    async recordLike({ gallery, itemId, tokenHash, ipHash }) {
+      const rows = await jsonRequest(rest('rpc/album_like'), {
+        method: 'POST',
+        body: JSON.stringify({
+          p_gallery: gallery,
+          p_item_id: itemId,
+          p_token_hash: tokenHash,
+          p_ip_hash: ipHash,
+        }),
+      });
+      if (
+        !Array.isArray(rows) ||
+        !Number.isInteger(rows[0]?.count) ||
+        typeof rows[0]?.added !== 'boolean'
+      )
+        throw new Error('store');
+      return rows[0];
+    },
     async likeCounts() {
       const rows = await jsonRequest(rest('gallery_likes?select=item_id,count'), { method: 'GET' });
       const counts = new Map();

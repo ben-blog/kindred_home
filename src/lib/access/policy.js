@@ -66,7 +66,12 @@ export function classify(url, method = 'GET') {
   }
   if (isPublic(path, verb)) return { access: 'public' };
   if (path === '/api/world/ingest') return { access: 'cron' };
-  if (path !== '/auth/callback' && path !== '/login' && !path.startsWith('/api') && magicQuery(url)) {
+  if (
+    path !== '/auth/callback' &&
+    path !== '/login' &&
+    !path.startsWith('/api') &&
+    magicQuery(url)
+  ) {
     return { access: 'redirect', location: callbackLocation(url) };
   }
   return { access: 'leader', api: path === '/api' || path.startsWith('/api/') };
@@ -82,7 +87,8 @@ function isPublic(path, method) {
     if (/^\/api\/gallery\/[a-z0-9]+(?:-[a-z0-9]+)*\/pick$/.test(path)) return true;
   }
   if (path === '/api/world/auth/magic' || path === '/api/world/auth/session') return true;
-  if (method === 'POST' && path === '/api/world/signal') return true;
+  if (method === 'POST' && (path === '/api/world/signal' || path === '/api/world/album-like'))
+    return true;
   if (method === 'POST' && /^\/api\/[a-z0-9]+(?:-[a-z0-9]+)*\/event$/.test(path)) return true;
   return false;
 }

@@ -16,6 +16,8 @@ const env = {
   WORLD_LEADER_USER_ID: leaderId,
   WORLD_IP_SALT: 'ip-salt-0123456789',
   CRON_SECRET: 'cron-secret-0123456789',
+  DRED_AGENT_URL: 'https://dred.example.test',
+  DRED_AGENT_TOKEN: 'dred-token-0123456789abcdef',
   KIN_AGENT_URL: 'https://kin.example.test',
   KIN_AGENT_TOKEN: 'kin-token-0123456789abcdef',
   ANTHROPIC_API_KEY: 'sk-ant-test-key-0123456789',
@@ -515,7 +517,7 @@ test('publish appends the next gallery row and writes one felt memory', async ()
     reserved: new Set(['kin_g3_bus_risograph.webp']),
     now: () => '2026-11-22T01:00:00.000Z',
     remember: async (args) => {
-      memory = args;
+      if (args.character.slug === 'kin') memory = args;
       return { ok: true };
     },
   });
@@ -567,9 +569,17 @@ test('publish uses global fetch for album memory when options.fetch is omitted',
     );
     assert.equal(response.status, 200);
     assert.equal((await response.json()).status, 'published');
-    assert.equal(memoryCalls.length, 1);
+    assert.equal(memoryCalls.length, 2);
     assert.equal(memoryCalls[0][0], `${env.KIN_AGENT_URL}/api/kin/album-moment`);
     assert.equal(memoryCalls[0][1].method, 'POST');
+    assert.equal(memoryCalls[1][0], `${env.DRED_AGENT_URL}/api/dred/album-moment`);
+    for (const [, init] of memoryCalls) {
+      const sent = JSON.parse(init.body);
+      assert.equal(sent.gallery, 'kin');
+      assert.match(sent.image_url, /^https:\/\/www\.kinxdred\.com\/assets\/gallery\//);
+      assert.equal(sent.url, sent.image_url);
+    }
+    assert.equal(JSON.parse(memoryCalls[1][1].body).summary, caption().ko.dred_perspective);
     assert.equal((await store.getSubmission(submissionId)).status, 'published');
   } finally {
     globalThis.fetch = originalFetch;
@@ -613,7 +623,7 @@ test('a memory failure leaves the gallery row in place for a retry', async () =>
     },
   });
   assert.equal(second.ok, true);
-  assert.equal(remembered, 1);
+  assert.equal(remembered, 2);
   assert.equal(store.calls.filter((call) => call[0] === 'insertGalleryItem').length, 1);
 });
 
@@ -832,4 +842,105 @@ test('png, jpeg, and webp signatures are recognized', () => {
   webp.set([0x57, 0x45, 0x42, 0x50], 8);
   assert.equal(sniffImage(webp), 'image/webp');
   assert.equal(sniffImage(Uint8Array.from([0, 1, 2, 3])), '');
+});
+
+test('cross-character memory contains only the public perspective and source gallery, in both directions', async () => {
+  for (const owner of ['kin', 'dred']) {
+    const observer = owner === 'kin' ? 'dred' : 'kin';
+    const calls = [];
+    const store = memoryStore({
+      submissions: [
+        [
+          submissionId,
+          {
+            id: submissionId,
+            character: owner,
+            status: 'generated',
+            draft_path: `drafts/${submissionId}.webp`,
+            generated: caption(),
+          },
+        ],
+      ],
+    });
+    const result = await publishSubmission(await store.getSubmission(submissionId), {
+      store,
+      canon,
+      now: () => '2026-11-30T00:00:00.000Z',
+      remember: async (args) => {
+        calls.push(args);
+        return { ok: true };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].character.slug, observer);
+    assert.equal(calls[1].gallery, owner);
+    assert.equal(calls[1].summary, caption().ko[`${observer}_perspective`]);
+    assert.equal(JSON.stringify(calls[1]).includes(caption().felt.summary), false);
+    assert.equal(calls[1].filename, albumNames(owner, submissionId).filename);
+  }
+});
+
+test('a secondary memory rejection or exception does not block publishing and logs only metadata', async () => {
+  const logs = [];
+  const previous = console.error;
+  console.error = (entry) => logs.push(JSON.parse(entry));
+  try {
+    for (const throws of [false, true]) {
+      const store = memoryStore({
+        submissions: [
+          [
+            submissionId,
+            {
+              id: submissionId,
+              character: 'kin',
+              status: 'generated',
+              draft_path: `drafts/${submissionId}.webp`,
+              generated: caption(),
+            },
+          ],
+        ],
+      });
+      const result = await publishSubmission(await store.getSubmission(submissionId), {
+        store,
+        canon,
+        now: () => '2026-11-30T00:00:00.000Z',
+        remember: async ({ character }) => {
+          if (character.slug === 'kin') return { ok: true };
+          if (throws) throw new Error('private response must not appear in logs');
+          return { status: 502, detail: 'private response must not appear in logs' };
+        },
+      });
+      assert.equal(result.ok, true);
+      assert.equal((await store.getSubmission(submissionId)).status, 'published');
+    }
+    assert.deepEqual(
+      logs,
+      Array(2).fill({ scope: 'album-perspective', character: 'dred', status: 502 })
+    );
+  } finally {
+    console.error = previous;
+  }
+});
+
+test('public like counts include the requested gallery only and omit unrelated private item ids', async () => {
+  const store = memoryStore({
+    rows: [{ item_id: 'added', filename: 'added.webp', is_active: true }],
+  });
+  store.likeCounts = async () =>
+    new Map([
+      ['kept', 4],
+      ['added', 5],
+      ['unrelated_private_item', 100],
+    ]);
+  const response = await handleGalleryFeed(request('/api/gallery/kin'), {
+    env,
+    canon,
+    slug: 'kin',
+    store,
+    staticDoc: { images: [{ id: 'kept', filename: 'kept.webp' }] },
+  });
+  const body = await response.json();
+  assert.deepEqual(body.likes, { kept: 4, added: 5 });
+  assert.equal(JSON.stringify(body).includes('unrelated_private_item'), false);
 });

@@ -105,6 +105,7 @@ async function dispatch(request, options) {
   }
 
   const payload = { messages: parsed.messages };
+  if (parsed.continue) payload.continue = true;
   if (allowLeaderAdultMode({ slug, isLeader: true, requested: parsed.leaderAdultMode })) {
     payload.leaderAdultMode = true;
   }

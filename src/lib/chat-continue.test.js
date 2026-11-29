@@ -3,10 +3,15 @@ import test from 'node:test';
 import {
   CONTINUE_MAX,
   CONTINUE_GAP_MS,
+  CONTINUE_PROMPT,
   isContinueRequest,
   isStopRequest,
   createContinueLimiter,
 } from './chat-continue.js';
+
+test('continue prompt is only a neutral cue', () => {
+  assert.equal(CONTINUE_PROMPT, '(계속)');
+});
 
 test('continue commands recognize explicit talk requests', () => {
   for (const text of [

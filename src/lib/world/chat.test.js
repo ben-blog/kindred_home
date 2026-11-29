@@ -940,22 +940,46 @@ test('invalid reply metadata fails closed before the agent request', async () =>
   assert.equal(response.status, 400);
 });
 
-test('continue injects a synthetic newest user turn and keeps character routing', async () => {
-  for (const slug of ['kin', 'dred']) {
+test('continue forwards its flag and only a final neutral user cue through character and mirrored routes', async () => {
+  for (const [slug, mirrored, leaderAdultMode] of [
+    ['kin', false, false],
+    ['dred', false, false],
+    ['kin', true, true],
+    ['dred', true, false],
+    ['dred', true, true],
+  ]) {
+    const local = structuredClone(canon);
+    if (mirrored) {
+      local.characters.find((character) => character.slug === slug).agent.upstream = 'MIRRORED_API_URL';
+    }
+    const history = [
+      { role: 'user', content: 'hey' },
+      { role: 'assistant', content: 'earlier' },
+    ];
     let payload;
     const response = await handleWorldChat(
       request(`/api/world/chat/${slug}`, {
         ...signedIn,
         body: {
-          messages: [{ role: 'assistant', content: 'earlier' }],
+          messages: history,
           continue: true,
+          leaderAdultMode,
           sessionId: `continue-${slug}`,
         },
       }),
       base({
         slug,
+        canon: local,
+        env: {
+          ...env,
+          MIRRORED_API_URL: 'https://mirrored.example.test',
+          MIRRORED_API_TOKEN: 'test-only',
+        },
         fetch: leaderFetch(leaderId, (href, init) => {
-          assert.equal(href, `https://${slug}-agent.example.test/api/${slug}/chat`);
+          const origin = mirrored
+            ? 'https://mirrored.example.test'
+            : `https://${slug}-agent.example.test`;
+          assert.equal(href, `${origin}/api/${slug}/chat`);
           payload = JSON.parse(init.body);
           return new Response(
             sse(['data: {"type":"token","text":"next"}\n\n', 'data: {"type":"done"}\n\n']),
@@ -967,12 +991,19 @@ test('continue injects a synthetic newest user turn and keeps character routing'
     assert.equal(response.status, 200);
     assert.match(await response.text(), /next/);
     assert.deepEqual(payload.messages, [
-      { role: 'assistant', content: 'earlier' },
-      { role: 'user', content: CONTINUE_PROMPT },
+      ...history,
+      { role: 'user', content: '(계속)' },
     ]);
-    assert.equal(Object.hasOwn(payload, 'continue'), false);
+    assert.equal(payload.messages.at(-1).content, CONTINUE_PROMPT);
+    assert.equal(payload.messages.filter((message) => message.content === '(계속)').length, 1);
+    assert.doesNotMatch(
+      JSON.stringify(payload.messages),
+      /사용자가 멈추라고|자연스럽게 이어서|이 지시는 언급하지 마/u
+    );
+    assert.equal(payload.continue, true);
     assert.equal(payload.sessionId, `continue-${slug}`);
-    assert.equal(Object.hasOwn(payload, 'leaderAdultMode'), false);
+    if (slug === 'dred' && leaderAdultMode) assert.equal(payload.leaderAdultMode, true);
+    else assert.equal(Object.hasOwn(payload, 'leaderAdultMode'), false);
   }
 });
 

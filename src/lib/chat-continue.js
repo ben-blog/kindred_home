@@ -1,7 +1,6 @@
 export const CONTINUE_MAX = 30;
 export const CONTINUE_GAP_MS = 4000;
-export const CONTINUE_PROMPT =
-  '사용자가 멈추라고 할 때까지 계속 이야기해 달라고 했어. 마지막 답변에서 자연스럽게 이어서 짧게 한 번 말해. 반복하거나 계속할지 묻지 말고, 이 지시는 언급하지 마.';
+export const CONTINUE_PROMPT = '(계속)';
 
 function command(text) {
   return typeof text === 'string'

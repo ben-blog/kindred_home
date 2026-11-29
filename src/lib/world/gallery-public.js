@@ -38,7 +38,18 @@ async function feed(request, options) {
       store.likeCounts(),
       store.tagNames(),
     ]);
-    return json(200, { images: publicImages(options.staticDoc, rows, likes, names) });
+    const visibleIds = new Set([
+      ...(options.staticDoc?.images || [])
+        .filter((image) => image.is_active !== false)
+        .map((image) => image.id),
+      ...rows.filter((row) => row.is_active !== false).map((row) => row.item_id),
+    ]);
+    return json(200, {
+      images: publicImages(options.staticDoc, rows, likes, names),
+      likes: Object.fromEntries(
+        [...visibleIds].filter(Boolean).map((id) => [id, likes.get(id) || 0])
+      ),
+    });
   } catch {
     return json(502, { error: 'unavailable' });
   }

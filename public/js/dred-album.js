@@ -1,4 +1,4 @@
-/* global reportEvent, flattenGallery, mergeGalleryImages, applyGalleryImage, resolveLink, isExternalLink, localLikeCount, localAdjustLike */
+/* global reportEvent, flattenGallery, mergeGalleryImages, applyGalleryImage, resolveLink, isExternalLink, localLikeCount, saveAlbumLike, applyServerLikes */
 /* DRED album. The seed matches src/lib/world/album-pick.js. */
 
 var REVEAL_MS = 1700;
@@ -470,6 +470,7 @@ async function fetchItems() {
     if (extra.ok) {
       var more = await extra.json();
       doc.images = mergeGalleryImages(doc.images, more && more.images);
+      applyServerLikes(doc, more && more.likes);
     }
   } catch (error) {
     return flattenGallery(doc);
@@ -597,23 +598,27 @@ $ltEn.addEventListener('click', function () {
   setLang('en');
 });
 
-document.getElementById('like-btn').addEventListener('click', function () {
-  if (!detailOpen || index < 1) return;
+var likePending = false;
+document.getElementById('like-btn').addEventListener('click', async function () {
+  if (!detailOpen || index < 1 || likePending) return;
   var item = items[index - 1];
   if (!item) return;
   var itemId = item.item_id || item.id;
-  var liked = likedMap()[itemId];
-  setLiked(itemId, !liked);
-  localAdjustLike(itemId);
-  updateLike(itemId);
-  if (!liked) {
-    reportToDred('image_liked', {
-      item_id: itemId,
-      title: titleOf(item) || item.title_ko,
-      style: item.style,
-      lang: lang,
-    });
+  if (likedMap()[itemId]) {
+    setLiked(itemId, false);
+    updateLike(itemId);
+    return;
   }
+  likePending = true;
+  var saved = await saveAlbumLike('dred', itemId);
+  likePending = false;
+  if (saved) setLiked(itemId, true);
+  if (
+    detailOpen &&
+    items[index - 1] &&
+    (items[index - 1].item_id || items[index - 1].id) === itemId
+  )
+    updateLike(itemId);
 });
 
 document.getElementById('detail-close').addEventListener('click', closeDetail);

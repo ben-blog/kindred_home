@@ -361,7 +361,7 @@
 }
 .call.call .call-form {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 44px 36px minmax(0, 1fr) 44px;
   gap: 8px;
   align-items: end;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
@@ -1066,4 +1066,30 @@
 .call.call .call-mode #call-mode-2.is-on {
   background: var(--accent);
   color: var(--ink);
+}
+
+.call.call .call-image-preview {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: start;
+  gap: 4px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--chat-line);
+  background: rgba(8, 8, 8, 0.88);
+}
+.call.call .call-image-preview[hidden] {
+  display: none;
+}
+.call.call .call-image-preview img {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.call.call .call-user-thumbnail {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  border-radius: 8px;
+  margin-bottom: 4px;
 }

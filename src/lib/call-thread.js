@@ -1,3 +1,4 @@
+import { imageMessageText, validThumbnail } from './chat-image.js';
 import { CHAT_MAX_MESSAGES, CHAT_MAX_TEXT, clampChatText } from './chat-compose.js';
 import { isReplyId, normalizeReply } from './chat-reply.js';
 
@@ -37,9 +38,13 @@ export function threadRecord({ sessionId = '', messages = [], at } = {}) {
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
     if (typeof message.content !== 'string') continue;
-    const content = clampChatText(message.content, CHAT_MAX_TEXT);
+    const content = clampChatText(imageMessageText(message), CHAT_MAX_TEXT);
     if (!content) continue;
     const row = { role: message.role, content };
+    if (message.role === 'user' && (message.hasImage || validThumbnail(message.thumbnail))) {
+      row.hasImage = true;
+      if (validThumbnail(message.thumbnail)) row.thumbnail = message.thumbnail;
+    }
     if (isReplyId(message.id)) row.id = message.id;
     if (typeof message.at === 'string' && Number.isFinite(Date.parse(message.at))) {
       row.at = new Date(message.at).toISOString();
@@ -51,6 +56,10 @@ export function threadRecord({ sessionId = '', messages = [], at } = {}) {
     );
     if (reply) row.reply_to = reply;
     kept.push(row);
+  }
+  let thumbnails = 0;
+  for (const row of kept.slice().reverse()) {
+    if (row.thumbnail && ++thumbnails > 8) delete row.thumbnail;
   }
   const stamp =
     typeof at === 'string' && Number.isFinite(Date.parse(at))

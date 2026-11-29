@@ -151,8 +151,14 @@ const copy = {
           </div>
         )}
       </div>
+      <div class="call-image-preview" id="call-image-preview" hidden>
+        <img alt="Attached image" />
+        <button class="call-icon" id="call-image-remove" type="button" aria-label="Remove image">×</button>
+      </div>
       <form class="call-form" id="call-form" novalidate>
         <button type="button" class="call-search call-icon" id="call-search" aria-pressed="false" aria-label={copy.webSearchLabel}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></button>
+        <input id="call-image-picker" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+        <button type="button" class="call-icon" id="call-attach" aria-label="Attach image"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8m-5 12 8-8"/></svg></button>
         <label class="call-field"><span class="call-sr">Message</span><textarea id="call-input" name="message" rows="1" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" inputmode="text" data-1p-ignore data-lpignore="true" maxlength="2000" placeholder="Message"></textarea></label>
         <button class="call-send call-icon" type="submit" disabled aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
       </form>

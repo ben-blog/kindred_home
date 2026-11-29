@@ -1,3 +1,4 @@
+import { prepareChatImage, expireChatImages, validThumbnail } from '../lib/chat-image.js';
 import {
   adultModeStorageKey,
   applyModeState,
@@ -44,6 +45,61 @@ export function mountCall(config) {
   const input = document.querySelector('#call-input');
   const log = document.querySelector('#call-log');
   const status = document.querySelector('#call-status');
+  const imagePicker = root.querySelector('#call-image-picker');
+  const imagePreview = root.querySelector('#call-image-preview');
+  let attachment = null;
+  let imageVersion = 0;
+  let imageBusy = false;
+  function clearAttachment() {
+    imageVersion += 1;
+    imageBusy = false;
+    attachment = null;
+    imagePreview.hidden = true;
+    imagePreview.querySelector('img').removeAttribute('src');
+    imagePicker.value = '';
+    autosize();
+  }
+  async function attachImage(file) {
+    const version = ++imageVersion;
+    imageBusy = true;
+    autosize();
+    try {
+      const next = await prepareChatImage(file);
+      if (version !== imageVersion) return;
+      attachment = next;
+      imagePreview.querySelector('img').src = next.thumbnail;
+      imagePreview.hidden = false;
+      status.textContent = '';
+    } catch (error) {
+      if (version === imageVersion) status.textContent = error.message;
+    } finally {
+      if (version === imageVersion) {
+        imageBusy = false;
+        imagePicker.value = '';
+        autosize();
+      }
+    }
+  }
+  root.querySelector('#call-attach').addEventListener('click', () => imagePicker.click());
+  imagePicker.addEventListener('change', () => {
+    if (imagePicker.files[0]) void attachImage(imagePicker.files[0]);
+  });
+  root.querySelector('#call-image-remove').addEventListener('click', clearAttachment);
+  input.addEventListener('paste', (event) => {
+    const file = [...(event.clipboardData?.files || [])][0];
+    if (!file) return;
+    event.preventDefault();
+    void attachImage(file);
+  });
+  root.addEventListener('dragover', (event) => {
+    if ([...(event.dataTransfer?.types || [])].includes('Files')) event.preventDefault();
+  });
+  root.addEventListener('drop', (event) => {
+    const file = event.dataTransfer?.files[0];
+    if (!file) return;
+    event.preventDefault();
+    void attachImage(file);
+  });
   const searchToggle = document.querySelector('#call-search');
   const localStore = openStorage('localStorage');
   const sessionStore = openStorage('sessionStorage');
@@ -179,6 +235,7 @@ export function mountCall(config) {
     stopContinue();
     activeController?.abort();
     activeController = null;
+    clearAttachment();
     messages.length = 0;
     pending.length = 0;
     completed = [];
@@ -280,7 +337,8 @@ export function mountCall(config) {
   function autosize() {
     input.style.height = 'auto';
     input.style.height = `${Math.min(126, Math.max(42, input.scrollHeight))}px`;
-    document.querySelector('.call-send').disabled = !input.value.trim();
+    document.querySelector('.call-send').disabled =
+      imageBusy || (!input.value.trim() && !attachment);
     pin();
   }
   input.addEventListener('input', autosize);
@@ -528,6 +586,13 @@ export function mountCall(config) {
     }
     const body = document.createElement('p');
     body.textContent = value;
+    if (mine && validThumbnail(saved.thumbnail)) {
+      const thumbnail = document.createElement('img');
+      thumbnail.className = 'call-user-thumbnail';
+      thumbnail.src = saved.thumbnail;
+      thumbnail.alt = 'Attached image';
+      body.prepend(thumbnail);
+    }
     if (mine) quoteChip(body, saved.reply_to);
     const stamp = document.createElement('time');
     stamp.className = 'call-time';
@@ -994,10 +1059,14 @@ export function mountCall(config) {
         reply_to: quote ? { id: quote.id, excerpt: quote.excerpt } : undefined,
         role: 'user',
         content: text,
+        image: batch[0].image,
+        thumbnail: batch[0].thumbnail,
+        hasImage: Boolean(batch[0].image),
         at: batch[0].row?.querySelector('time')?.dateTime || new Date().toISOString(),
       });
     }
-    const { body, turn } = openTurn(text);
+    expireChatImages(messages);
+    const { body, turn } = openTurn(text || '[이미지]');
     status.textContent = '';
     stage.classList.add('is-talking');
     try {
@@ -1172,7 +1241,9 @@ export function mountCall(config) {
     handling = true;
     try {
       const value = input.value.trim();
-      if (!value) return;
+      if (imageBusy || (!value && !attachment)) return;
+      const image = attachment;
+      clearAttachment();
       submitVersion += 1;
       stopContinue();
       input.value = '';
@@ -1182,9 +1253,18 @@ export function mountCall(config) {
       replyTarget = null;
       replyBar.hidden = true;
       root.querySelector('#call-reply-status').textContent = '';
-      const { item } = line(copy.you, value, true, Date.now(), { reply_to: quote });
+      const { item } = line(copy.you, value, true, Date.now(), {
+        reply_to: quote,
+        thumbnail: image?.thumbnail,
+      });
       setQueued(item, true);
-      pending.push({ text: value, row: item, reply_to: quote });
+      pending.push({
+        text: value,
+        row: item,
+        reply_to: quote,
+        image: image?.data,
+        thumbnail: image?.thumbnail,
+      });
       drain();
       input.focus();
     } finally {
@@ -1199,6 +1279,9 @@ export function mountCall(config) {
     const saved = {
       id: isReplyId(item.id) ? item.id : createMessageId(),
       reply_to: normalizeReply(item.reply_to) || undefined,
+      thumbnail:
+        item.role === 'user' && validThumbnail(item.thumbnail) ? item.thumbnail : undefined,
+      hasImage: item.hasImage === true,
     };
     const at = Number.isFinite(Date.parse(item.at)) ? Date.parse(item.at) : Date.now();
     if (typeof item.content === 'string' && item.content) {

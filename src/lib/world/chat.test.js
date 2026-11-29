@@ -161,7 +161,7 @@ test('chat is same-origin, size-capped, and rate limited', async () => {
   const huge = await handleWorldChat(
     request('/api/world/chat/kin', {
       ...signedIn,
-      body: { messages: [{ role: 'user', content: 'x'.repeat(100_000) }] },
+      body: { messages: [{ role: 'user', content: 'x'.repeat(2_500_001) }] },
     }),
     base({
       fetch: leaderFetch(leaderId, () => {
@@ -950,7 +950,8 @@ test('continue forwards its flag and only a final neutral user cue through chara
   ]) {
     const local = structuredClone(canon);
     if (mirrored) {
-      local.characters.find((character) => character.slug === slug).agent.upstream = 'MIRRORED_API_URL';
+      local.characters.find((character) => character.slug === slug).agent.upstream =
+        'MIRRORED_API_URL';
     }
     const history = [
       { role: 'user', content: 'hey' },
@@ -990,10 +991,7 @@ test('continue forwards its flag and only a final neutral user cue through chara
     );
     assert.equal(response.status, 200);
     assert.match(await response.text(), /next/);
-    assert.deepEqual(payload.messages, [
-      ...history,
-      { role: 'user', content: '(계속)' },
-    ]);
+    assert.deepEqual(payload.messages, [...history, { role: 'user', content: '(계속)' }]);
     assert.equal(payload.messages.at(-1).content, CONTINUE_PROMPT);
     assert.equal(payload.messages.filter((message) => message.content === '(계속)').length, 1);
     assert.doesNotMatch(
@@ -1076,4 +1074,111 @@ test('continue cap isolates sessions, blocks the 31st request and resets on a no
     await response.text();
   }
   assert.equal(calls, 33);
+});
+
+const imagePart = (data = 'AAAA', media_type = 'image/jpeg') => ({
+  type: 'image',
+  source: { type: 'base64', media_type, data },
+});
+const textPart = (text = '') => ({ type: 'text', text });
+async function imageRequest(messages, extra = {}) {
+  let forwarded;
+  const response = await handleWorldChat(
+    request('/api/world/chat/kin', {
+      ...signedIn,
+      body: { messages, ...extra },
+    }),
+    base({
+      fetch: leaderFetch(leaderId, (_url, init) => {
+        forwarded = JSON.parse(init.body);
+        return new Response(sse(['data: {"type":"done","reply":"ok"}\n\n']), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }),
+    })
+  );
+  return { response, forwarded };
+}
+
+test('image arrays forward unchanged, including image-only and allowed raster media', async () => {
+  for (const mime of ['image/jpeg', 'image/png', 'image/webp', 'image/gif']) {
+    const messages = [{ role: 'user', content: [textPart(), imagePart('AAAA', mime)] }];
+    const { response, forwarded } = await imageRequest(messages);
+    assert.equal(response.status, 200);
+    assert.deepEqual(forwarded.messages, messages);
+  }
+  assert.equal(
+    (await imageRequest([{ role: 'user', content: [imagePart()] }])).response.status,
+    200
+  );
+});
+
+test('image parser rejects invalid parts, duplicate parts, assistant images and limits', async () => {
+  const invalid = [
+    [],
+    [textPart('a'), textPart('b')],
+    [imagePart(), imagePart()],
+    [textPart(), imagePart(), textPart()],
+    [imagePart('AAAA', 'image/svg+xml')],
+    [imagePart('data:image/jpeg;base64,AAAA')],
+    [imagePart('A A')],
+    [imagePart('')],
+    [imagePart('A'.repeat(1_900_001))],
+    [{ type: 'image', source: { type: 'url', data: 'AAAA', media_type: 'image/jpeg' } }],
+    [textPart('x'.repeat(2001)), imagePart()],
+    [{ type: 'unknown' }],
+    [{ ...imagePart(), extra: true }],
+  ];
+  for (const content of invalid) {
+    assert.equal((await imageRequest([{ role: 'user', content }])).response.status, 400);
+  }
+  assert.equal(
+    (
+      await imageRequest([
+        { role: 'assistant', content: [imagePart()] },
+        { role: 'user', content: 'hey' },
+      ])
+    ).response.status,
+    400
+  );
+  assert.equal(
+    (
+      await imageRequest(
+        Array.from({ length: 5 }, () => ({ role: 'user', content: [imagePart()] }))
+      )
+    ).response.status,
+    400
+  );
+  assert.equal(
+    (
+      await imageRequest(
+        Array.from({ length: 4 }, () => ({ role: 'user', content: [imagePart()] }))
+      )
+    ).response.status,
+    200
+  );
+});
+
+test('reply_to wraps only image message text, and large images pass the chat handler', async () => {
+  const parts = [textPart('look'), imagePart()];
+  const { response, forwarded } = await imageRequest([{ role: 'user', content: parts }], {
+    reply_to: { id: 'm_1', excerpt: 'quoted' },
+  });
+  assert.equal(response.status, 200);
+  assert.match(forwarded.messages[0].content[0].text, /quoted/);
+  assert.deepEqual(forwarded.messages[0].content[1], parts[1]);
+  assert.equal(
+    (await imageRequest([{ role: 'user', content: [imagePart('A'.repeat(1_900_000))] }])).response
+      .status,
+    200
+  );
+  assert.equal(
+    (
+      await imageRequest([
+        { role: 'user', content: [imagePart('A'.repeat(1_300_000))] },
+        { role: 'user', content: [imagePart('A'.repeat(1_300_000))] },
+      ])
+    ).response.status,
+    413
+  );
 });

@@ -340,7 +340,12 @@ async function publish(request, opened, row, options) {
       reserved: options.reservedFilenames ?? new Set(),
       remember:
         options.remember ??
-        ((args) => rememberMoment({ ...args, env: opened.env, fetchImpl: options.fetch })),
+        ((args) =>
+          rememberMoment({
+            ...args,
+            env: opened.env,
+            fetchImpl: options.fetch ?? globalThis.fetch,
+          })),
       now: options.clock ?? (() => new Date().toISOString()),
     });
   } catch {
@@ -470,7 +475,7 @@ export async function rememberMoment({
   emotion,
   itemId,
   filename,
-  fetchImpl,
+  fetchImpl = globalThis.fetch,
 }) {
   const agent = character?.agent;
   const origin = agent ? httpsOrigin(env?.[agent.upstream]) : null;

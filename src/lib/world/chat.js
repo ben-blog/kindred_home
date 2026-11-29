@@ -273,7 +273,10 @@ function normalizeChat(body) {
     const last = index === window.length - 1;
     if (Array.isArray(message.content)) {
       if (last && message.role !== (continuing ? 'assistant' : 'user')) return null;
-      messages.push({ role: message.role, content: message.content });
+      messages.push({
+        role: message.role,
+        content: message.content.filter((part) => part.type !== 'text' || part.text.trim()),
+      });
       continue;
     }
     const content = message.content.trim();

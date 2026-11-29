@@ -87,19 +87,22 @@ export function buildChatPayload({
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
     .filter((m) => (typeof m.content === 'string' && m.content.trim()) || m.hasImage || m.image)
     .slice(-CHAT_MAX_MESSAGES);
-  payload.messages = window.map((message) => ({
-    role: message.role,
-    content:
-      message.role === 'user' && message.image
-        ? [
-            { type: 'text', text: clampChatText(message.content || '') },
-            {
-              type: 'image',
-              source: { type: 'base64', media_type: 'image/jpeg', data: message.image },
-            },
-          ]
-        : clampChatText(imageMessageText(message)),
-  }));
+  payload.messages = window.map((message) => {
+    const text = clampChatText(message.content);
+    return {
+      role: message.role,
+      content:
+        message.role === 'user' && message.image
+          ? [
+              ...(text ? [{ type: 'text', text }] : []),
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: 'image/jpeg', data: message.image },
+              },
+            ]
+          : clampChatText(imageMessageText(message)),
+    };
+  });
   if (continuation) payload.continue = true;
   if (leaderAdultFlag(slug, modeOn)) payload.leaderAdultMode = true;
   if (quote && typeof quote.id === 'string' && typeof quote.excerpt === 'string') {

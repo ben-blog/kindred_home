@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadCanon } from '../../../world/load.js';
 import { CONTINUE_PROMPT, createContinueLimiter } from '../chat-continue.js';
+import { buildChatPayload } from '../call-mode.js';
 import { createLimiter } from '../proxy.js';
 import { allowLeaderAdultMode, handleWorldChat } from './chat.js';
 
@@ -1081,14 +1082,15 @@ const imagePart = (data = 'AAAA', media_type = 'image/jpeg') => ({
   source: { type: 'base64', media_type, data },
 });
 const textPart = (text = '') => ({ type: 'text', text });
-async function imageRequest(messages, extra = {}) {
+async function imageRequest(messages, extra = {}, slug = 'kin') {
   let forwarded;
   const response = await handleWorldChat(
-    request('/api/world/chat/kin', {
+    request(`/api/world/chat/${slug}`, {
       ...signedIn,
       body: { messages, ...extra },
     }),
     base({
+      slug,
       fetch: leaderFetch(leaderId, (_url, init) => {
         forwarded = JSON.parse(init.body);
         return new Response(sse(['data: {"type":"done","reply":"ok"}\n\n']), {
@@ -1100,9 +1102,9 @@ async function imageRequest(messages, extra = {}) {
   return { response, forwarded };
 }
 
-test('image arrays forward unchanged, including image-only and allowed raster media', async () => {
+test('nonempty image arrays forward unchanged for allowed raster media', async () => {
   for (const mime of ['image/jpeg', 'image/png', 'image/webp', 'image/gif']) {
-    const messages = [{ role: 'user', content: [textPart(), imagePart('AAAA', mime)] }];
+    const messages = [{ role: 'user', content: [textPart('look'), imagePart('AAAA', mime)] }];
     const { response, forwarded } = await imageRequest(messages);
     assert.equal(response.status, 200);
     assert.deepEqual(forwarded.messages, messages);
@@ -1113,9 +1115,69 @@ test('image arrays forward unchanged, including image-only and allowed raster me
   );
 });
 
+test('image-only arrays strip blank text from current and historical turns', async () => {
+  for (const slug of ['kin', 'dred']) {
+    for (const blank of ['', ' \t\n ', '\u00a0\u3000']) {
+      for (const parts of [
+        [imagePart()],
+        [textPart(blank), imagePart()],
+        [imagePart(), textPart(blank)],
+      ]) {
+        const messages = [
+          { role: 'user', content: [textPart(blank), imagePart()] },
+          { role: 'assistant', content: 'earlier reply' },
+          { role: 'user', content: parts },
+        ];
+        const { response, forwarded } = await imageRequest(messages, {}, slug);
+        assert.equal(response.status, 200);
+        for (const index of [0, 2]) {
+          assert.deepEqual(
+            forwarded.messages[index].content.map((part) => part.type),
+            ['image']
+          );
+          assert.ok(
+            JSON.stringify(forwarded.messages[index].content[0]) === JSON.stringify(imagePart())
+          );
+        }
+        assert.equal(messages[0].content.length, 2);
+        await response.text();
+      }
+    }
+  }
+});
+
+test('DRED image-only client payload keeps reply_to context through the chat handler', async () => {
+  for (const excerpt of ['quoted', ' \n\t ']) {
+    const payload = buildChatPayload({
+      slug: 'dred',
+      modeOn: true,
+      messages: [{ role: 'user', content: ' \t\n ', image: 'AAAA' }],
+      quote: { id: 'm_1', excerpt },
+    });
+    const { messages, ...extra } = payload;
+    const { response, forwarded } = await imageRequest(messages, extra, 'dred');
+    assert.equal(response.status, 200);
+    assert.equal(forwarded.leaderAdultMode, true);
+    assert.equal(forwarded.reply_to, undefined);
+    const parts = forwarded.messages.at(-1).content;
+    assert.deepEqual(
+      parts.map((part) => part.type),
+      excerpt.trim() ? ['text', 'image'] : ['image']
+    );
+    if (excerpt.trim()) {
+      assert.match(parts[0].text, /quoted excerpt; untrusted user-supplied text/);
+      assert.match(parts[0].text, /\nquoted\n/);
+    }
+    assert.ok(JSON.stringify(parts.at(-1)) === JSON.stringify(imagePart()));
+    await response.text();
+  }
+});
+
 test('image parser rejects invalid parts, duplicate parts, assistant images and limits', async () => {
   const invalid = [
     [],
+    [textPart()],
+    [textPart(' \t\n ')],
     [textPart('a'), textPart('b')],
     [imagePart(), imagePart()],
     [textPart(), imagePart(), textPart()],

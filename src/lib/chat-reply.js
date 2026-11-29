@@ -27,6 +27,10 @@ export function normalizeReply(value) {
 export function applyReplyToContent(content, reply, maxLength = CHAT_MAX_TEXT) {
   if (!reply) return content;
   if (Array.isArray(content)) {
+    if (!content.some((part) => part.type === 'text')) {
+      const text = applyReplyToContent('', reply, maxLength);
+      return text.trim() ? [{ type: 'text', text }, ...content] : content;
+    }
     return content.map((part) =>
       part.type === 'text'
         ? { ...part, text: applyReplyToContent(part.text, reply, maxLength) }

@@ -130,6 +130,32 @@ test('outbound history stays inside the same 24-message window', () => {
   assert.equal(Object.hasOwn(payload, 'leaderAdultMode'), false);
 });
 
+test('image-only payloads omit blank text blocks and preserve reply metadata', () => {
+  const quote = { id: 'm_1', excerpt: 'earlier reply' };
+  for (const content of ['', ' \t\n ', '\u00a0\u3000', undefined]) {
+    const payload = buildChatPayload({
+      slug: 'dred',
+      messages: [{ role: 'user', content, image: 'AAAA' }],
+      quote,
+    });
+    assert.equal(payload.messages.length, 1);
+    assert.deepEqual(
+      payload.messages[0].content.map((part) => part.type),
+      ['image']
+    );
+    assert.deepEqual(payload.reply_to, quote);
+  }
+  const payload = buildChatPayload({
+    slug: 'dred',
+    messages: [{ role: 'user', content: ' look ', image: 'AAAA' }],
+  });
+  assert.deepEqual(
+    payload.messages[0].content.map((part) => part.type),
+    ['text', 'image']
+  );
+  assert.equal(payload.messages[0].content[0].text, 'look');
+});
+
 test('the call page keeps the mode control and chip on the DRED leader call', () => {
   const page = readFileSync(new URL('../pages/world/chat/[slug].astro', import.meta.url), 'utf8');
   const client = readFileSync(new URL('../scripts/call-chat.js', import.meta.url), 'utf8');

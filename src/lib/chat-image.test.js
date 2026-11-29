@@ -83,7 +83,9 @@ test('image-only turn stays separate and bytes last through three subsequent use
   const messages = [image];
   for (let count = 0; count <= 3; count += 1) {
     const payload = buildChatPayload({ messages });
-    assert.equal(payload.messages[0].content[1].source.data, 'AAAA');
+    assert.equal(payload.messages[0].content.length, 1);
+    assert.equal(payload.messages[0].content[0].type, 'image');
+    assert.equal(payload.messages[0].content[0].source.data.length, 4);
     messages.push({ role: 'assistant', content: 'ok' }, { role: 'user', content: 'next' });
   }
   expireChatImages(messages);
